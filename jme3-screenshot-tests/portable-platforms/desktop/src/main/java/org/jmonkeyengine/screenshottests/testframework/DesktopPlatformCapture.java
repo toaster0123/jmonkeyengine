@@ -39,13 +39,16 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Runs the desktop context on the JVM's first thread, as macOS SDL requires. */
 public final class DesktopPlatformCapture {
-    private static final int TIMEOUT_SECONDS = 60;
     private static final int SHUTDOWN_GRACE_SECONDS = 15;
 
     private DesktopPlatformCapture() {
     }
 
     public static void main(String[] args) throws Exception {
+        int timeoutSeconds = Integer.parseInt(System.getProperty("jme.screenshot.timeoutSeconds", "60"));
+        if (timeoutSeconds <= SHUTDOWN_GRACE_SECONDS) {
+            throw new IllegalArgumentException("Screenshot timeout must exceed shutdown grace period");
+        }
         Path output = Path.of(args[2]).toAbsolutePath();
         if (Files.exists(output)) {
             throw new IllegalArgumentException("Expected an unused output directory: " + output);
@@ -55,15 +58,15 @@ public final class DesktopPlatformCapture {
         AtomicReference<Throwable> failure = new AtomicReference<>();
         app.onError = failure::set;
         long deadline = System.nanoTime()
-                + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS - SHUTDOWN_GRACE_SECONDS);
+                + TimeUnit.SECONDS.toNanos(timeoutSeconds - SHUTDOWN_GRACE_SECONDS);
         Thread launcherThread = Thread.currentThread();
         CountDownLatch finished = new CountDownLatch(1);
         Thread watchdog = new Thread(() -> {
             try {
-                if (!finished.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                if (!finished.await(timeoutSeconds, TimeUnit.SECONDS)) {
                     try {
                         System.err.printf("Screenshot process timed out after %d s (test %s/%s; capture complete: %s)%n",
-                                TIMEOUT_SECONDS, args[0], args[1], capture.complete);
+                                timeoutSeconds, args[0], args[1], capture.complete);
                         System.err.printf("Screenshot launcher thread %s (%s)%n",
                                 launcherThread.getName(), launcherThread.getState());
                         for (StackTraceElement frame : launcherThread.getStackTrace()) {

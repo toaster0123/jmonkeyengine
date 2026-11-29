@@ -102,9 +102,17 @@ run_pass() (
   if [[ "$platform" == ios ]]; then
     ./gradlew --no-daemon -I "$adapter/include.gradle" -Pscreenshot.ios=true \
       :screenshot-platform-ios:buildIosSimulatorApp
-    app="$(find "$adapter/ios/build" -type d -name JmeScreenshotTests.app -print -quit)"
-    [[ -n "$app" ]] || { echo "Simulator app was not built" >&2; exit 1; }
+    app="$adapter/ios/build/ios-graal-simulator/JmeScreenshotTestsSim.app"
     bundle=org.jmonkeyengine.screenshottests.ios
+    if [[ ! -f "$app/Info.plist" ]]; then
+      echo "::error::$pass simulator app missing Info.plist at $app" >&2
+      exit 1
+    fi
+    actual_bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+    if [[ "$actual_bundle" != "$bundle" ]]; then
+      echo "::error::$pass unexpected simulator bundle ID: $actual_bundle (expected $bundle)" >&2
+      exit 1
+    fi
     xcrun simctl install "$udid" "$app"
     data="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
   fi
@@ -113,7 +121,9 @@ run_pass() (
   renderer=ANGLE_GLES3
   if [[ "$(uname -s)" == Darwin && "$platform" == desktop ]]; then
     # SDL owns the first thread in the capture process; keep AWT from starting AppKit.
-    java_flags=(-XstartOnFirstThread -Djava.awt.headless=true)
+    # The hosted runner can render OpenGL in software. The heavy PBR/terrain
+    # captures need more headroom than the default desktop deadline.
+    java_flags=(-XstartOnFirstThread -Djava.awt.headless=true -Djme.screenshot.timeoutSeconds=165)
     comparison_java_flag=-Djava.awt.headless=true
     renderer=LWJGL-OpenGL41
   fi
@@ -129,6 +139,10 @@ run_pass() (
         --stdout="$log.stdout.log" --stderr="$log.stderr.log" "$udid" "$bundle"; then
         for ((attempt = 0; attempt < 45; attempt++)); do
           [[ ! -f "$capture_dir/complete" ]] || break
+          if [[ -f "$log.stderr.log" ]] && grep -q 'libJGLIOS_EGL_INIT_FAILED' "$log.stderr.log"; then
+            echo "::error::$pass/$test/$scenario could not initialize simulator graphics (see stderr)" >&2
+            exit 1
+          fi
           sleep 1
         done
         if [[ -f "$capture_dir/complete" ]]; then
@@ -136,6 +150,9 @@ run_pass() (
           cp -R "$capture_dir" "$dest"
         fi
         xcrun simctl terminate "$udid" "$bundle" || true
+        if [[ -f "$log.stderr.log" ]]; then
+          grep -E 'LIBJGLIOS_GRAPHICS_BACKEND=|GL_RENDERER' "$log.stderr.log" || true
+        fi
       fi
     else
       if ! java ${java_flags[@]+"${java_flags[@]}"} -cp "$classpath" "$main.DesktopPlatformCapture" \

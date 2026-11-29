@@ -20,7 +20,7 @@ jobs:
   compare:
     name: Screenshot comparison (${{ matrix.name == 'macos' && 'macOS and iPhone' || matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.name == 'macos' && 120 || 60 }}
+    timeout-minutes: ${{ matrix.name == 'macos' && 180 || 60 }}
     strategy:
       fail-fast: false
       matrix:
@@ -69,7 +69,7 @@ jobs:
       # failure is softened; the iPhone test can still run after desktop fails.
       - name: Render desktop screenshots
         if: ${{ !cancelled() && steps.wrapper.outcome == 'success' && steps.refs.outputs.reference_supported == 'true' }}
-        timeout-minutes: ${{ matrix.name == 'macos' && 55 || 60 }}
+        timeout-minutes: ${{ matrix.name == 'macos' && 100 || 60 }}
         shell: bash
         run: bash jme3-screenshot-tests/portable-platforms/run-comparison.sh desktop reference
       - name: Select and report simulator toolchain
@@ -89,6 +89,7 @@ jobs:
           xcrun simctl list devices available
           printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
       - name: Render iPhone Simulator screenshots
+        timeout-minutes: 75
         if: ${{ !cancelled() && steps.iphone_toolchain.outcome == 'success' }}
         working-directory: ${{ runner.temp }}/jme-screenshot-ios/target
         shell: bash
