@@ -31,10 +31,12 @@
  */
 package org.jmonkeyengine.screenshottests.testframework;
 
+import com.jme3.app.Application;
 import com.jme3.app.state.AbstractAppState;
 import com.jme3.app.state.AppState;
 import com.jme3.math.FastMath;
 import com.jme3.system.AppSettings;
+import com.jme3.system.DisplayScaleUtils;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -67,6 +69,11 @@ final class PlatformScenarioCapture extends AbstractAppState {
     }
 
     static TestContainingApp create(String id, int index, Path output, String renderer, boolean stopWhenComplete) {
+        return create(id, index, output, renderer, stopWhenComplete, false);
+    }
+
+    static TestContainingApp create(String id, int index, Path output, String renderer,
+            boolean stopWhenComplete, boolean fixedOffscreenSize) {
         Supplier<ScreenshotTest> factory = ScreenshotSuite.all().get(id);
         if (factory == null) {
             throw new IllegalArgumentException("Unknown screenshot test: " + id);
@@ -75,7 +82,33 @@ final class PlatformScenarioCapture extends AbstractAppState {
         Scenario scenario = test.scenarios.get(index);
         List<Integer> frames = new ArrayList<>(test.framesToTakeScreenshotsOn);
         FastMath.rand.setSeed(0);
-        TestDriver driver = new TestDriver(scenario.scenarioName, frames);
+        int width = test.resolution.getWidth();
+        int height = test.resolution.getHeight();
+        // Ordinary offscreen tests have a fixed scene size. Explicit display-scale tests
+        // still need the device's actual surface and normal scale handling.
+        boolean useSceneSize = fixedOffscreenSize && !DisplayScaleUtils.isEmulatedScaleMode(test.displayScaleMode);
+        TestDriver driver = new TestDriver(scenario.scenarioName, frames) {
+            @Override
+            protected void initialize(Application app) {
+                if (!useSceneSize) {
+                    super.initialize(app);
+                    return;
+                }
+                // iOS rewrites context settings to the SDL window size. Only substitute the
+                // scene size while the shared driver allocates its offscreen framebuffer.
+                AppSettings contextSettings = app.getContext().getSettings();
+                int deviceWidth = contextSettings.getWidth();
+                int deviceHeight = contextSettings.getHeight();
+                contextSettings.setResolution(width, height);
+                try {
+                    super.initialize(app);
+                } finally {
+                    contextSettings.setResolution(deviceWidth, deviceHeight);
+                }
+                System.out.printf("Screenshot target %dx%d (device %dx%d)%n", width, height,
+                        deviceWidth, deviceHeight);
+            }
+        };
         driver.waitLatch = new CountDownLatch(1);
         PlatformScenarioCapture capture = new PlatformScenarioCapture(
                 driver, output, scenario.scenarioName, frames, stopWhenComplete);
@@ -83,6 +116,15 @@ final class PlatformScenarioCapture extends AbstractAppState {
         states.add(driver);
         states.add(capture);
         TestContainingApp app = new TestContainingApp(states.toArray(new AppState[0])) {
+            @Override
+            public void reshape(int logicalWidth, int logicalHeight, int framebufferWidth, int framebufferHeight) {
+                if (useSceneSize) {
+                    super.reshape(width, height, width, height);
+                } else {
+                    super.reshape(logicalWidth, logicalHeight, framebufferWidth, framebufferHeight);
+                }
+            }
+
             @Override
             public void handleError(String message, Throwable cause) {
                 IllegalStateException failure = new IllegalStateException(message, cause);

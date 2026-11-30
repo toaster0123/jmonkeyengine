@@ -53,7 +53,7 @@ public final class IosPlatformCapture extends IosApplicationLauncher {
         JmeSystem.setSystemDelegate(new ScreenshotIosSystem());
         return PlatformScenarioCapture.create(requiredEnvironment("JME_SCREENSHOT_TEST"),
                 Integer.parseInt(requiredEnvironment("JME_SCREENSHOT_SCENARIO")),
-                Path.of(requiredEnvironment("JME_SCREENSHOT_OUTPUT")), AppSettings.ANGLE_GLES3, false);
+                Path.of(requiredEnvironment("JME_SCREENSHOT_OUTPUT")), AppSettings.ANGLE_GLES3, false, true);
     }
 
     private static String requiredEnvironment(String name) {
