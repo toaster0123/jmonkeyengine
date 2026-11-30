@@ -35,7 +35,10 @@ import com.jme3.app.Application;
 import com.jme3.app.SimpleApplication;
 import com.jme3.app.state.AbstractAppState;
 import com.jme3.app.state.AppState;
+import com.jme3.material.MatParamTexture;
+import com.jme3.material.Material;
 import com.jme3.math.FastMath;
+import com.jme3.scene.Geometry;
 import com.jme3.post.Filter;
 import com.jme3.post.FilterPostProcessor;
 import com.jme3.post.SceneProcessor;
@@ -44,6 +47,8 @@ import com.jme3.system.AppSettings;
 import com.jme3.system.DisplayScaleUtils;
 import com.jme3.system.JmeSystem;
 import com.jme3.texture.FrameBuffer;
+import com.jme3.texture.Image;
+import com.jme3.texture.Texture;
 import com.jme3.texture.Texture2D;
 import com.jme3.util.BufferUtils;
 
@@ -56,9 +61,13 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Supplier;
+import java.util.zip.CRC32;
 
 /** Runs one existing screenshot test scenario with the common test driver. */
 final class PlatformScenarioCapture extends AbstractAppState {
@@ -99,7 +108,8 @@ final class PlatformScenarioCapture extends AbstractAppState {
         boolean iosFog = fixedOffscreenSize
                 && id.equals("org.jmonkeyengine.screenshottests.post.TestFog.testFog");
         boolean fogDisabled = iosFog && "1".equals(System.getenv("JME_SCREENSHOT_FOG_DISABLED"));
-        List<Integer> diagnosticFrames = iosFog && !fogDisabled ? List.of(2, 4, 8) : List.of();
+        boolean noDiffuseMipmaps = iosFog && "1".equals(System.getenv("JME_SCREENSHOT_DIFFUSE_NO_MIPS"));
+        List<Integer> diagnosticFrames = iosFog && !fogDisabled && !noDiffuseMipmaps ? List.of(2, 4, 8) : List.of();
         List<Integer> driverFrames = new ArrayList<>(frames);
         driverFrames.addAll(diagnosticFrames);
         FastMath.rand.setSeed(0);
@@ -113,27 +123,34 @@ final class PlatformScenarioCapture extends AbstractAppState {
 
             @Override
             public void update(float tpf) {
-                if (fogDisabled && !diagnosticConfigured) {
+                if (iosFog && !diagnosticConfigured) {
                     diagnosticConfigured = true;
                     SimpleApplication app = (SimpleApplication) getApplication();
-                    boolean disabled = false;
-                    for (SceneProcessor processor : app.getViewPort().getProcessors()) {
-                        if (processor instanceof FilterPostProcessor) {
-                            List<Filter> filters = ((FilterPostProcessor) processor).getFilterList();
-                            if (filters.size() != 1
-                                    || !"com.jme3.post.filters.FogFilter".equals(filters.get(0).getClass().getName())) {
-                                throw new IllegalStateException("Expected one FogFilter in the Fog diagnostic scene");
-                            }
-                            filters.get(0).setEnabled(false);
-                            disabled = true;
-                        }
+                    traceTerrainTextures(app, noDiffuseMipmaps);
+                    if (fogDisabled) {
+                        disableFogFilter(app);
                     }
-                    if (!disabled) {
-                        throw new IllegalStateException("Fog diagnostic could not find the scene's FogFilter");
-                    }
-                    System.out.println("Fog diagnostic: filter explicitly disabled");
                 }
                 super.update(tpf);
+            }
+
+            private void disableFogFilter(SimpleApplication app) {
+                boolean disabled = false;
+                for (SceneProcessor processor : app.getViewPort().getProcessors()) {
+                    if (processor instanceof FilterPostProcessor) {
+                        List<Filter> filters = ((FilterPostProcessor) processor).getFilterList();
+                        if (filters.size() != 1
+                                || !"com.jme3.post.filters.FogFilter".equals(filters.get(0).getClass().getName())) {
+                            throw new IllegalStateException("Expected one FogFilter in the Fog diagnostic scene");
+                        }
+                        filters.get(0).setEnabled(false);
+                        disabled = true;
+                    }
+                }
+                if (!disabled) {
+                    throw new IllegalStateException("Fog diagnostic could not find the scene's FogFilter");
+                }
+                System.out.println("Fog diagnostic: filter explicitly disabled");
             }
 
             @Override
@@ -277,6 +294,47 @@ final class PlatformScenarioCapture extends AbstractAppState {
                 }
                 renderer.deleteFrameBuffer(probe);
             }
+        }
+    }
+
+    private static void traceTerrainTextures(SimpleApplication app, boolean bypassMipmaps) {
+        Set<Material> traced = Collections.newSetFromMap(new IdentityHashMap<>());
+        app.getRootNode().depthFirstTraversal(spatial -> {
+            if (!(spatial instanceof Geometry)) {
+                return;
+            }
+            Geometry geometry = (Geometry) spatial;
+            Material material = geometry.getMaterial();
+            if (material == null || !material.getMaterialDef().getAssetName()
+                    .endsWith("/TerrainLighting.j3md") || !traced.add(material)) {
+                return;
+            }
+            for (var parameter : material.getParams()) {
+                if (!(parameter instanceof MatParamTexture)) {
+                    continue;
+                }
+                Texture texture = ((MatParamTexture) parameter).getTextureValue();
+                Image img = texture == null ? null : texture.getImage();
+                if (img == null) {
+                    continue;
+                }
+                CRC32 crc = new CRC32();
+                ByteBuffer data = img.getData() == null || img.getData().isEmpty() ? null : img.getData(0);
+                if (data != null) {
+                    ByteBuffer bytes = data.duplicate();
+                    bytes.clear();
+                    crc.update(bytes);
+                }
+                System.out.printf("Terrain diagnostic: %s %s %dx%d %s %s %08x%n",
+                        parameter.getName(), img.getFormat(), img.getWidth(), img.getHeight(),
+                        img.getColorSpace(), texture.getMinFilter(), crc.getValue());
+                if (bypassMipmaps && parameter.getName().startsWith("DiffuseMap")) {
+                    texture.setMinFilter(Texture.MinFilter.BilinearNoMipMaps);
+                }
+            }
+        });
+        if (bypassMipmaps) {
+            System.out.println("Terrain diagnostic: diffuse mipmaps disabled");
         }
     }
 }

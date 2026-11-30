@@ -117,7 +117,8 @@ run_ios_capture() {
   # when the previous capture process is already gone.
   xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
   reset_ios_app_cache || return 2
-  if SIMCTL_CHILD_JME_SCREENSHOT_FOG_DISABLED="${6:-0}" \
+  if SIMCTL_CHILD_JME_SCREENSHOT_DIFFUSE_NO_MIPS="${7:-0}" \
+    SIMCTL_CHILD_JME_SCREENSHOT_FOG_DISABLED="${6:-0}" \
     SIMCTL_CHILD_JME_SCREENSHOT_OUTPUT="$capture_dir" SIMCTL_CHILD_JME_SCREENSHOT_TEST="$2" \
     SIMCTL_CHILD_JME_SCREENSHOT_SCENARIO="$3" xcrun simctl launch --terminate-running-process \
     --stdout="$log.stdout.log" --stderr="$log.stderr.log" "$udid" "$bundle"; then
@@ -242,6 +243,12 @@ run_pass() (
     if ! run_ios_capture "$pass-fog-disabled" "$fog" 0 "$no_fog_log" "$no_fog" 1 ||
         [[ ! -f "$no_fog/complete" ]]; then
       echo "::warning::Optional iOS capture without the Fog filter did not finish"
+    fi
+    no_mips_log="$report/$pass-fog-no-diffuse-mips"
+    no_mips="$report/fog-diagnostics/$pass/without-diffuse-mipmaps/0"
+    if ! run_ios_capture "$pass-fog-no-diffuse-mips" "$fog" 0 "$no_mips_log" "$no_mips" 0 1 ||
+        [[ ! -f "$no_mips/complete" ]]; then
+      echo "::warning::Optional iOS capture without diffuse mipmaps did not finish"
     fi
   fi
   if [[ "$status" != 0 && "$platform" == ios ]] &&
