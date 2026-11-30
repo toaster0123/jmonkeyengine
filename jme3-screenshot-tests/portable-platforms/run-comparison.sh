@@ -155,12 +155,25 @@ run_pass() (
         fi
       fi
     else
-      if ! java ${java_flags[@]+"${java_flags[@]}"} -cp "$classpath" "$main.DesktopPlatformCapture" \
+      capture_flags=(${java_flags[@]+"${java_flags[@]}"})
+      if [[ "$renderer" == LWJGL-OpenGL41 ]]; then
+        # These two scenes exceeded the default macOS limit on Apple Software Renderer.
+        # Give them extra time without changing scenes, pixels or comparison tolerances.
+        case "$test" in
+          org.jmonkeyengine.screenshottests.light.pbr.TestPBRLighting.testPBRLighting_LowRoughness|\
+          org.jmonkeyengine.screenshottests.light.pbr.TestPBRSimple.testPBRSimple_WithRealtimeBaking)
+            capture_flags+=(-Djme.screenshot.timeoutSeconds=420)
+            ;;
+        esac
+      fi
+      started=$SECONDS
+      if ! java ${capture_flags[@]+"${capture_flags[@]}"} -cp "$classpath" "$main.DesktopPlatformCapture" \
            "$test" "$scenario" "$(java_path "$dest")" "$renderer" >"$log.log" 2>&1; then
         failures=$((failures + 1))
-        echo "::error::$pass/$test/$scenario process failed (see capture log)" >&2
+        echo "::error::$pass/$test/$scenario process failed after $((SECONDS - started))s (see capture log)" >&2
         continue
       fi
+      printf '%s/%s/%s captured in %ss\n' "$pass" "$test" "$scenario" "$((SECONDS - started))"
     fi
     if [[ ! -f "$dest/complete" ]]; then
       failures=$((failures + 1))
