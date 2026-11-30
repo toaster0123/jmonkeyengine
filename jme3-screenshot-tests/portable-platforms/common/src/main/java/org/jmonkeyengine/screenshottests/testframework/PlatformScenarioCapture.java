@@ -36,9 +36,9 @@ import com.jme3.app.SimpleApplication;
 import com.jme3.app.state.AbstractAppState;
 import com.jme3.app.state.AppState;
 import com.jme3.math.FastMath;
+import com.jme3.post.Filter;
 import com.jme3.post.FilterPostProcessor;
 import com.jme3.post.SceneProcessor;
-import com.jme3.post.filters.FogFilter;
 import com.jme3.renderer.Renderer;
 import com.jme3.system.AppSettings;
 import com.jme3.system.DisplayScaleUtils;
@@ -119,11 +119,13 @@ final class PlatformScenarioCapture extends AbstractAppState {
                     boolean disabled = false;
                     for (SceneProcessor processor : app.getViewPort().getProcessors()) {
                         if (processor instanceof FilterPostProcessor) {
-                            FogFilter fog = ((FilterPostProcessor) processor).getFilter(FogFilter.class);
-                            if (fog != null) {
-                                fog.setEnabled(false);
-                                disabled = true;
+                            List<Filter> filters = ((FilterPostProcessor) processor).getFilterList();
+                            if (filters.size() != 1
+                                    || !"com.jme3.post.filters.FogFilter".equals(filters.get(0).getClass().getName())) {
+                                throw new IllegalStateException("Expected one FogFilter in the Fog diagnostic scene");
                             }
+                            filters.get(0).setEnabled(false);
+                            disabled = true;
                         }
                     }
                     if (!disabled) {
