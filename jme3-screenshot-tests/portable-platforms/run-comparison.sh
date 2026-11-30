@@ -94,6 +94,30 @@ java_path() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -am "$1"; else printf '%s\n' "$1"; fi
 }
 
+run_ios_capture() {
+  local capture_dir="$data/Documents/$1/$2/$3" log="$4" dest="$5"
+  local attempt
+  if SIMCTL_CHILD_JME_SCREENSHOT_OUTPUT="$capture_dir" SIMCTL_CHILD_JME_SCREENSHOT_TEST="$2" \
+    SIMCTL_CHILD_JME_SCREENSHOT_SCENARIO="$3" xcrun simctl launch --terminate-running-process \
+    --stdout="$log.stdout.log" --stderr="$log.stderr.log" "$udid" "$bundle"; then
+    for ((attempt = 0; attempt < 45; attempt++)); do
+      [[ ! -f "$capture_dir/complete" ]] || break
+      if [[ -f "$log.stderr.log" ]] && grep -q 'libJGLIOS_EGL_INIT_FAILED' "$log.stderr.log"; then
+        echo "::error::$1/$2/$3 could not initialize simulator graphics (see stderr)" >&2
+        return 2
+      fi
+      sleep 1
+    done
+    if [[ -f "$capture_dir/complete" ]]; then
+      mkdir -p "$(dirname "$dest")" && cp -R "$capture_dir" "$dest" || return 1
+    fi
+    xcrun simctl terminate "$udid" "$bundle" || true
+    if [[ -f "$log.stderr.log" ]]; then
+      grep -E 'LIBJGLIOS_GRAPHICS_BACKEND=|GL_RENDERER' "$log.stderr.log" || true
+    fi
+  fi
+}
+
 run_pass() (
   cd "$1"
   pass="$2"
@@ -142,27 +166,9 @@ run_pass() (
     dest="$output/$pass/$test/$scenario"
     log="$report/$pass-$test-$scenario"
     if [[ "$platform" == ios ]]; then
-      capture_dir="$data/Documents/$pass/$test/$scenario"
-      if SIMCTL_CHILD_JME_SCREENSHOT_OUTPUT="$capture_dir" SIMCTL_CHILD_JME_SCREENSHOT_TEST="$test" \
-        SIMCTL_CHILD_JME_SCREENSHOT_SCENARIO="$scenario" xcrun simctl launch --terminate-running-process \
-        --stdout="$log.stdout.log" --stderr="$log.stderr.log" "$udid" "$bundle"; then
-        for ((attempt = 0; attempt < 45; attempt++)); do
-          [[ ! -f "$capture_dir/complete" ]] || break
-          if [[ -f "$log.stderr.log" ]] && grep -q 'libJGLIOS_EGL_INIT_FAILED' "$log.stderr.log"; then
-            echo "::error::$pass/$test/$scenario could not initialize simulator graphics (see stderr)" >&2
-            exit 1
-          fi
-          sleep 1
-        done
-        if [[ -f "$capture_dir/complete" ]]; then
-          mkdir -p "$(dirname "$dest")"
-          cp -R "$capture_dir" "$dest"
-        fi
-        xcrun simctl terminate "$udid" "$bundle" || true
-        if [[ -f "$log.stderr.log" ]]; then
-          grep -E 'LIBJGLIOS_GRAPHICS_BACKEND=|GL_RENDERER' "$log.stderr.log" || true
-        fi
-      fi
+      local_capture_status=0
+      run_ios_capture "$pass" "$test" "$scenario" "$log" "$dest" || local_capture_status=$?
+      if [[ "$local_capture_status" == 2 ]]; then exit 1; fi
     else
       capture_flags=(${java_flags[@]+"${java_flags[@]}"})
       if [[ "$renderer" == LWJGL-OpenGL41 ]]; then
@@ -194,8 +200,26 @@ run_pass() (
     exit 1
   fi
   mode="$([[ "$pass" == reference ]] && echo generate || echo compare)"
+  status=0
   java ${comparison_java_flag:+"$comparison_java_flag"} -cp "$classpath" "$main.ComparePlatformCaptures" "$mode" "$(java_path "$output/$pass")" \
-    "$(java_path "$output/baseline")" "$(java_path "$report/$pass")" | tee "$report/$pass.txt"
+    "$(java_path "$output/baseline")" "$(java_path "$report/$pass")" 2>&1 | tee "$report/$pass.txt" || status=$?
+  # Keep the original verdict. Extra captures after a Fog failure let us check
+  # whether the same mesh produces the same pixels in fresh simulator processes.
+  fog=org.jmonkeyengine.screenshottests.post.TestFog.testFog
+  if [[ "$status" != 0 && "$platform" == ios && "$pass" == reference ]] &&
+      grep -Fq "$fog: Images are different between scenarios." "$report/$pass.txt"; then
+    for scenario in 0 1; do
+      for repeat in 1 2; do
+        trial="$pass-fog-repeat-$repeat"
+        dest="$report/fog-diagnostics/$repeat/$scenario"
+        log="$report/$trial-$scenario"
+        if ! run_ios_capture "$trial" "$fog" "$scenario" "$log" "$dest" || [[ ! -f "$dest/complete" ]]; then
+          echo "::warning::Fog repeat $repeat (scenario $scenario) did not finish"
+        fi
+      done
+    done
+  fi
+  exit "$status"
 )
 
 run_pass "$reference" reference
