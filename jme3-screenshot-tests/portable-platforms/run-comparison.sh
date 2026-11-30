@@ -65,22 +65,26 @@ mkdir -p "$report"
 
 if [[ "$platform" == ios ]]; then
   xcrun simctl list devices available -j > "$report/devices.json"
-  read -r runtime device_type < <(python3 - "$report/devices.json" <<'PY'
+  read -r runtime device_type < <(python3 - "$report/devices.json" "${JME_IOS_SCREENSHOT_RUNTIME:-}" <<'PY'
 import json
 import sys
 
 with open(sys.argv[1], encoding="utf-8") as source:
     devices = json.load(source)["devices"]
-for runtime in sorted((r for r in devices if ".iOS-" in r),
-                      key=lambda r: tuple(map(int, r.split(".iOS-")[1].split("-"))), reverse=True):
-    for device in devices[runtime]:
+requested = sys.argv[2]
+runtimes = [requested] if requested else sorted(
+    (r for r in devices if ".iOS-" in r),
+    key=lambda r: tuple(map(int, r.split(".iOS-")[1].split("-"))), reverse=True)
+for runtime in runtimes:
+    for device in devices.get(runtime, []):
         kind = device.get("deviceTypeIdentifier", "")
         if device.get("isAvailable", False) and ".iPhone-" in kind:
             print(runtime, kind)
             sys.exit(0)
-sys.exit("No installed iPhone simulator was found")
+sys.exit(f"No installed iPhone simulator was found for {requested or 'any available iOS runtime'}")
 PY
   )
+  printf 'iPhone simulator: %s (%s)\n' "$runtime" "$device_type"
   udid="$(xcrun simctl create "jME Screenshot Test $$" "$device_type" "$runtime")"
   xcrun simctl boot "$udid"
   xcrun simctl bootstatus "$udid" -b

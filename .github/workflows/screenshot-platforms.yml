@@ -90,6 +90,9 @@ jobs:
           printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
       - name: Render iPhone Simulator screenshots
         timeout-minutes: 75
+        env:
+          # Keep CoreSimulator independent of the runner image's newest runtime.
+          JME_IOS_SCREENSHOT_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-4
         if: ${{ !cancelled() && steps.iphone_toolchain.outcome == 'success' }}
         working-directory: ${{ runner.temp }}/jme-screenshot-ios/target
         shell: bash
