@@ -1,7 +1,8 @@
 buildscript {
     repositories {
-        gradlePluginPortal()
+        // libJGLIOS is published directly to Central; avoid a Plugin Portal redirect.
         mavenCentral()
+        gradlePluginPortal()
     }
     dependencies {
         classpath libs.libjglios.gradle.plugin

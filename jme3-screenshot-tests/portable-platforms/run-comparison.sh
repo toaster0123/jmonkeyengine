@@ -125,7 +125,12 @@ run_pass() (
     # captures need more headroom than the default desktop deadline.
     java_flags=(-XstartOnFirstThread -Djava.awt.headless=true -Djme.screenshot.timeoutSeconds=165)
     comparison_java_flag=-Djava.awt.headless=true
-    renderer=LWJGL-OpenGL41
+    # Use the desktop ANGLE libraries on the hosted macOS runner. Allow
+    # explicit native GL for local diagnosis of renderer-specific differences.
+    renderer="${JME_MAC_SCREENSHOT_RENDERER:-ANGLE_GLES3}"
+    if [[ "$renderer" == ANGLE_GLES3 ]]; then
+      export ANGLE_DEFAULT_PLATFORM=metal
+    fi
   fi
   failures=0
   while IFS=$'\t' read -r test scenario; do
