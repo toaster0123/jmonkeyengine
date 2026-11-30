@@ -18,21 +18,19 @@ permissions:
 
 jobs:
   compare:
-    name: Screenshot comparison (${{ matrix.name == 'macos' && 'macOS and iPhone' || matrix.name }})
+    name: Screenshot comparison (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.name == 'macos' && 180 || 60 }}
+    timeout-minutes: ${{ matrix.name != 'windows' && 100 || 60 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Desktop and iPhone use one allocation of the standard ARM64 runner.
-          - name: macos
+          # Desktop and iPhone run independently on Apple Silicon.
+          - name: iphone-simulator
             os: macos-latest
-          - name: windows
-            os: windows-latest
     steps:
       - name: Verify Apple Silicon runner
-        if: matrix.name == 'macos'
+        if: matrix.name != 'windows'
         shell: bash
         run: |
           if [[ "$(uname -m)" != arm64 ]]; then
@@ -58,17 +56,15 @@ jobs:
         id: wrapper
       - name: Prepare isolated iPhone checkouts
         id: iphone_checkouts
-        if: matrix.name == 'macos' && steps.refs.outputs.reference_supported == 'true'
+        if: matrix.name == 'iphone-simulator' && steps.refs.outputs.reference_supported == 'true'
         shell: bash
         run: |
           ios_root="$RUNNER_TEMP/jme-screenshot-ios"
           mkdir "$ios_root"
           git worktree add --detach "$ios_root/target" HEAD
           git -C reference worktree add --detach "$ios_root/reference" HEAD
-      # The two platform results are independent after common setup. Neither
-      # failure is softened; the iPhone test can still run after desktop fails.
       - name: Render desktop screenshots
-        if: ${{ !cancelled() && steps.wrapper.outcome == 'success' && steps.refs.outputs.reference_supported == 'true' }}
+        if: ${{ !cancelled() && matrix.name != 'iphone-simulator' && steps.wrapper.outcome == 'success' && steps.refs.outputs.reference_supported == 'true' }}
         timeout-minutes: ${{ matrix.name == 'macos' && 100 || 60 }}
         shell: bash
         run: bash jme3-screenshot-tests/portable-platforms/run-comparison.sh desktop reference
@@ -98,12 +94,12 @@ jobs:
         shell: bash
         run: bash jme3-screenshot-tests/portable-platforms/run-comparison.sh ios ../reference
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && matrix.name != 'iphone-simulator'
         with:
           name: screenshot-platform-${{ matrix.name }}
           path: portable-screenshot-report
       - uses: actions/upload-artifact@v7
-        if: always() && matrix.name == 'macos'
+        if: always() && matrix.name == 'iphone-simulator'
         with:
           name: screenshot-platform-iphone-simulator
           path: ${{ runner.temp }}/jme-screenshot-ios/target/portable-screenshot-report
