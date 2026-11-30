@@ -209,6 +209,11 @@ run_pass() (
   if [[ "$status" != 0 && "$platform" == ios && "$pass" == reference ]] &&
       grep -Fq "$fog: Images are different between scenarios." "$report/$pass.txt"; then
     for scenario in 0 1; do
+      if [[ -d "$output/$pass/$fog/$scenario/diagnostic-frames" ]]; then
+        original="$report/fog-diagnostics/original/$scenario"
+        mkdir -p "$original"
+        cp "$output/$pass/$fog/$scenario/diagnostic-frames/"*.png "$original/"
+      fi
       for repeat in 1 2; do
         trial="$pass-fog-repeat-$repeat"
         dest="$report/fog-diagnostics/$repeat/$scenario"

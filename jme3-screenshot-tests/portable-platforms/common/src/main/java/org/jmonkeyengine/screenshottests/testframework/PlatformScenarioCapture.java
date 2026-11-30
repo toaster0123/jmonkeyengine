@@ -55,16 +55,18 @@ final class PlatformScenarioCapture extends AbstractAppState {
     private final Path output;
     private final String scenarioName;
     private final List<Integer> frames;
+    private final List<Integer> diagnosticFrames;
     private final boolean stopWhenComplete;
     private TestContainingApp application;
     volatile boolean complete;
 
     private PlatformScenarioCapture(TestDriver driver, Path output, String scenarioName, List<Integer> frames,
-            boolean stopWhenComplete) {
+            List<Integer> diagnosticFrames, boolean stopWhenComplete) {
         this.driver = driver;
         this.output = output;
         this.scenarioName = scenarioName;
         this.frames = frames;
+        this.diagnosticFrames = diagnosticFrames;
         this.stopWhenComplete = stopWhenComplete;
     }
 
@@ -81,13 +83,20 @@ final class PlatformScenarioCapture extends AbstractAppState {
         ScreenshotTest test = factory.get();
         Scenario scenario = test.scenarios.get(index);
         List<Integer> frames = new ArrayList<>(test.framesToTakeScreenshotsOn);
+        // Keep the test's frame 1 comparison intact. These extra frames tell us
+        // whether a bad first image recovers without restarting the simulator app.
+        List<Integer> diagnosticFrames = fixedOffscreenSize
+                && id.equals("org.jmonkeyengine.screenshottests.post.TestFog.testFog")
+                ? List.of(2, 4, 8) : List.of();
+        List<Integer> driverFrames = new ArrayList<>(frames);
+        driverFrames.addAll(diagnosticFrames);
         FastMath.rand.setSeed(0);
         int width = test.resolution.getWidth();
         int height = test.resolution.getHeight();
         // Ordinary offscreen tests have a fixed scene size. Explicit display-scale tests
         // still need the device's actual surface and normal scale handling.
         boolean useSceneSize = fixedOffscreenSize && !DisplayScaleUtils.isEmulatedScaleMode(test.displayScaleMode);
-        TestDriver driver = new TestDriver(scenario.scenarioName, frames) {
+        TestDriver driver = new TestDriver(scenario.scenarioName, driverFrames) {
             @Override
             protected void initialize(Application app) {
                 if (!useSceneSize) {
@@ -111,7 +120,7 @@ final class PlatformScenarioCapture extends AbstractAppState {
         };
         driver.waitLatch = new CountDownLatch(1);
         PlatformScenarioCapture capture = new PlatformScenarioCapture(
-                driver, output, scenario.scenarioName, frames, stopWhenComplete);
+                driver, output, scenario.scenarioName, frames, diagnosticFrames, stopWhenComplete);
         List<AppState> states = new ArrayList<>(Arrays.asList(scenario.states));
         states.add(driver);
         states.add(capture);
@@ -154,14 +163,11 @@ final class PlatformScenarioCapture extends AbstractAppState {
         }
         try {
             Files.createDirectories(output);
-            for (int frame : frames) {
-                Path screenshot = driver.screenshotsAtFrames.getScreenshotsAtFrame(scenarioName, frame)
-                        .orElseThrow(() -> new IOException("Missing screenshot at frame " + frame));
-                if (Files.size(screenshot) == 0) {
-                    throw new IOException("Empty screenshot at frame " + frame);
-                }
-                Files.copy(screenshot, output.resolve("f" + frame + ".png"));
-                Files.deleteIfExists(screenshot);
+            saveFrames(output, frames);
+            if (!diagnosticFrames.isEmpty()) {
+                Path diagnostics = output.resolve("diagnostic-frames");
+                Files.createDirectories(diagnostics);
+                saveFrames(diagnostics, diagnosticFrames);
             }
             Path marker = output.resolve("complete.tmp");
             Files.writeString(marker, Integer.toString(frames.size()));
@@ -172,6 +178,18 @@ final class PlatformScenarioCapture extends AbstractAppState {
             }
         } catch (IOException exception) {
             throw new UncheckedIOException("Could not save screenshot in " + output, exception);
+        }
+    }
+
+    private void saveFrames(Path directory, List<Integer> requestedFrames) throws IOException {
+        for (int frame : requestedFrames) {
+            Path screenshot = driver.screenshotsAtFrames.getScreenshotsAtFrame(scenarioName, frame)
+                    .orElseThrow(() -> new IOException("Missing screenshot at frame " + frame));
+            if (Files.size(screenshot) == 0) {
+                throw new IOException("Empty screenshot at frame " + frame);
+            }
+            Files.copy(screenshot, directory.resolve("f" + frame + ".png"));
+            Files.deleteIfExists(screenshot);
         }
     }
 }
