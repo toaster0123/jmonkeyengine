@@ -35,11 +35,20 @@ import com.jme3.app.Application;
 import com.jme3.app.state.AbstractAppState;
 import com.jme3.app.state.AppState;
 import com.jme3.math.FastMath;
+import com.jme3.post.FilterPostProcessor;
+import com.jme3.post.SceneProcessor;
+import com.jme3.renderer.Renderer;
 import com.jme3.system.AppSettings;
 import com.jme3.system.DisplayScaleUtils;
+import com.jme3.system.JmeSystem;
+import com.jme3.texture.FrameBuffer;
+import com.jme3.texture.Texture2D;
+import com.jme3.util.BufferUtils;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -168,6 +177,7 @@ final class PlatformScenarioCapture extends AbstractAppState {
                 Path diagnostics = output.resolve("diagnostic-frames");
                 Files.createDirectories(diagnostics);
                 saveFrames(diagnostics, diagnosticFrames);
+                saveFogInput(diagnostics);
             }
             Path marker = output.resolve("complete.tmp");
             Files.writeString(marker, Integer.toString(frames.size()));
@@ -190,6 +200,53 @@ final class PlatformScenarioCapture extends AbstractAppState {
             }
             Files.copy(screenshot, directory.resolve("f" + frame + ".png"));
             Files.deleteIfExists(screenshot);
+        }
+    }
+
+    /** Read the color input only after the ordinary screenshots have been saved. */
+    private void saveFogInput(Path diagnostics) {
+        Renderer renderer = application.getRenderer();
+        FrameBuffer previous = renderer.getCurrentFrameBuffer();
+        FrameBuffer probe = null;
+        try {
+            Texture2D sceneColor = null;
+            for (SceneProcessor processor : application.getViewPort().getProcessors()) {
+                if (processor instanceof FilterPostProcessor) {
+                    sceneColor = ((FilterPostProcessor) processor).getFilterTexture();
+                    break;
+                }
+            }
+            if (sceneColor == null || sceneColor.getImage().getMultiSamples() > 1) {
+                System.err.println("Fog diagnostic: no single-sample scene color texture");
+                return;
+            }
+            int width = sceneColor.getImage().getWidth();
+            int height = sceneColor.getImage().getHeight();
+            probe = new FrameBuffer(width, height, 1);
+            probe.addColorTarget(FrameBuffer.FrameBufferTarget.newTarget(sceneColor));
+            ByteBuffer rgba = BufferUtils.createByteBuffer(width * height * 4);
+            renderer.readFrameBuffer(probe, rgba);
+            int chromatic = 0;
+            for (int i = 0; i < rgba.capacity(); i += 4) {
+                if (rgba.get(i) != rgba.get(i + 1) || rgba.get(i) != rgba.get(i + 2)) {
+                    chromatic++;
+                }
+            }
+            System.out.printf("Fog input diagnostic: %s %dx%d, %d chromatic pixels%n",
+                    sceneColor.getImage().getFormat(), width, height, chromatic);
+            try (OutputStream png = Files.newOutputStream(diagnostics.resolve("fog-input.png"))) {
+                JmeSystem.writeImageFile(png, "png", rgba, width, height);
+            }
+        } catch (IOException | RuntimeException failure) {
+            System.err.println("Fog diagnostic readback unavailable: " + failure);
+        } finally {
+            if (probe != null) {
+                renderer.setFrameBuffer(previous);
+                if (previous != null) {
+                    renderer.setViewPort(0, 0, previous.getWidth(), previous.getHeight());
+                }
+                renderer.deleteFrameBuffer(probe);
+            }
         }
     }
 }

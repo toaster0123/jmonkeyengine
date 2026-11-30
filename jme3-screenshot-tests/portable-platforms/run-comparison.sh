@@ -223,20 +223,25 @@ run_pass() (
   status=0
   java ${comparison_java_flag:+"$comparison_java_flag"} -cp "$classpath" "$main.ComparePlatformCaptures" "$mode" "$(java_path "$output/$pass")" \
     "$(java_path "$output/baseline")" "$(java_path "$report/$pass")" 2>&1 | tee "$report/$pass.txt" || status=$?
-  # Keep the original verdict. Extra captures after a Fog failure let us check
+  # Keep the original verdict. Extra captures after a Fog failure on either revision let us check
   # whether the same mesh produces the same pixels in fresh simulator processes.
   fog=org.jmonkeyengine.screenshottests.post.TestFog.testFog
-  if [[ "$status" != 0 && "$platform" == ios && "$pass" == reference ]] &&
+  if [[ "$platform" == ios ]]; then
+    for scenario in 0 1; do
+      source="$output/$pass/$fog/$scenario/diagnostic-frames"
+      if [[ -d "$source" && -f "$source/f2.png" ]]; then
+        original="$report/fog-diagnostics/$pass/original/$scenario"
+        mkdir -p "$original"
+        cp "$source/"*.png "$original/"
+      fi
+    done
+  fi
+  if [[ "$status" != 0 && "$platform" == ios ]] &&
       grep -Fq "$fog: Images are different between scenarios." "$report/$pass.txt"; then
     for scenario in 0 1; do
-      if [[ -d "$output/$pass/$fog/$scenario/diagnostic-frames" ]]; then
-        original="$report/fog-diagnostics/original/$scenario"
-        mkdir -p "$original"
-        cp "$output/$pass/$fog/$scenario/diagnostic-frames/"*.png "$original/"
-      fi
       for repeat in 1 2; do
         trial="$pass-fog-repeat-$repeat"
-        dest="$report/fog-diagnostics/$repeat/$scenario"
+        dest="$report/fog-diagnostics/$pass/$repeat/$scenario"
         log="$report/$trial-$scenario"
         if ! run_ios_capture "$trial" "$fog" "$scenario" "$log" "$dest" || [[ ! -f "$dest/complete" ]]; then
           echo "::warning::Fog repeat $repeat (scenario $scenario) did not finish"
