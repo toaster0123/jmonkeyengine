@@ -32,11 +32,13 @@
 package org.jmonkeyengine.screenshottests.testframework;
 
 import com.jme3.app.Application;
+import com.jme3.app.SimpleApplication;
 import com.jme3.app.state.AbstractAppState;
 import com.jme3.app.state.AppState;
 import com.jme3.math.FastMath;
 import com.jme3.post.FilterPostProcessor;
 import com.jme3.post.SceneProcessor;
+import com.jme3.post.filters.FogFilter;
 import com.jme3.renderer.Renderer;
 import com.jme3.system.AppSettings;
 import com.jme3.system.DisplayScaleUtils;
@@ -94,9 +96,10 @@ final class PlatformScenarioCapture extends AbstractAppState {
         List<Integer> frames = new ArrayList<>(test.framesToTakeScreenshotsOn);
         // Keep the test's frame 1 comparison intact. These extra frames tell us
         // whether a bad first image recovers without restarting the simulator app.
-        List<Integer> diagnosticFrames = fixedOffscreenSize
-                && id.equals("org.jmonkeyengine.screenshottests.post.TestFog.testFog")
-                ? List.of(2, 4, 8) : List.of();
+        boolean iosFog = fixedOffscreenSize
+                && id.equals("org.jmonkeyengine.screenshottests.post.TestFog.testFog");
+        boolean fogDisabled = iosFog && "1".equals(System.getenv("JME_SCREENSHOT_FOG_DISABLED"));
+        List<Integer> diagnosticFrames = iosFog && !fogDisabled ? List.of(2, 4, 8) : List.of();
         List<Integer> driverFrames = new ArrayList<>(frames);
         driverFrames.addAll(diagnosticFrames);
         FastMath.rand.setSeed(0);
@@ -106,6 +109,31 @@ final class PlatformScenarioCapture extends AbstractAppState {
         // still need the device's actual surface and normal scale handling.
         boolean useSceneSize = fixedOffscreenSize && !DisplayScaleUtils.isEmulatedScaleMode(test.displayScaleMode);
         TestDriver driver = new TestDriver(scenario.scenarioName, driverFrames) {
+            private boolean diagnosticConfigured;
+
+            @Override
+            public void update(float tpf) {
+                if (fogDisabled && !diagnosticConfigured) {
+                    diagnosticConfigured = true;
+                    SimpleApplication app = (SimpleApplication) getApplication();
+                    boolean disabled = false;
+                    for (SceneProcessor processor : app.getViewPort().getProcessors()) {
+                        if (processor instanceof FilterPostProcessor) {
+                            FogFilter fog = ((FilterPostProcessor) processor).getFilter(FogFilter.class);
+                            if (fog != null) {
+                                fog.setEnabled(false);
+                                disabled = true;
+                            }
+                        }
+                    }
+                    if (!disabled) {
+                        throw new IllegalStateException("Fog diagnostic could not find the scene's FogFilter");
+                    }
+                    System.out.println("Fog diagnostic: filter explicitly disabled");
+                }
+                super.update(tpf);
+            }
+
             @Override
             protected void initialize(Application app) {
                 if (!useSceneSize) {

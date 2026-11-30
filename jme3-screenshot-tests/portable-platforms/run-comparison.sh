@@ -117,7 +117,8 @@ run_ios_capture() {
   # when the previous capture process is already gone.
   xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
   reset_ios_app_cache || return 2
-  if SIMCTL_CHILD_JME_SCREENSHOT_OUTPUT="$capture_dir" SIMCTL_CHILD_JME_SCREENSHOT_TEST="$2" \
+  if SIMCTL_CHILD_JME_SCREENSHOT_FOG_DISABLED="${6:-0}" \
+    SIMCTL_CHILD_JME_SCREENSHOT_OUTPUT="$capture_dir" SIMCTL_CHILD_JME_SCREENSHOT_TEST="$2" \
     SIMCTL_CHILD_JME_SCREENSHOT_SCENARIO="$3" xcrun simctl launch --terminate-running-process \
     --stdout="$log.stdout.log" --stderr="$log.stderr.log" "$udid" "$bundle"; then
     for ((attempt = 0; attempt < 45; attempt++)); do
@@ -235,6 +236,13 @@ run_pass() (
         cp "$source/"*.png "$original/"
       fi
     done
+    # This comparison aid is never used to generate or compare expected PNGs.
+    no_fog_log="$report/$pass-fog-disabled"
+    no_fog="$report/fog-diagnostics/$pass/without-fog/0"
+    if ! run_ios_capture "$pass-fog-disabled" "$fog" 0 "$no_fog_log" "$no_fog" 1 ||
+        [[ ! -f "$no_fog/complete" ]]; then
+      echo "::warning::Optional iOS capture without the Fog filter did not finish"
+    fi
   fi
   if [[ "$status" != 0 && "$platform" == ios ]] &&
       grep -Fq "$fog: Images are different between scenarios." "$report/$pass.txt"; then
