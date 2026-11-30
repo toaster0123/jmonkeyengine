@@ -55,7 +55,7 @@ jobs:
         uses: ./.github/actions/screenshot-reference-checkout
         with:
           # Keep fork-only push checks pinned to their verified upstream baseline.
-          reference_ref: ${{ inputs.reference_ref || (github.event_name == 'push' && '99fbd097325892e3243c8bb3a504298fbdf710f3') || '' }}
+          reference_ref: ${{ inputs.reference_ref || (github.event_name == 'push' && 'c205361632c44350acdeed4f0db0a4f44ce42827') || '' }}
 
       - name: Setup the java environment
         uses: actions/setup-java@v6.1.0
