@@ -26,8 +26,12 @@ jobs:
       matrix:
         include:
           # Desktop and iPhone run independently on Apple Silicon.
+          - name: macos
+            os: macos-latest
           - name: iphone-simulator
             os: macos-latest
+          - name: windows
+            os: windows-latest
     steps:
       - name: Verify Apple Silicon runner
         if: matrix.name != 'windows'

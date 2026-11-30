@@ -15,8 +15,11 @@
 
 name: Android Screenshot Test
 
+## The dedicated fork branch also runs on push to validate the platform work.
 on:
   pull_request:
+  push:
+    branches: [test/screenshots-desktop-ios]
   workflow_dispatch:
     inputs:
       reference_ref:
