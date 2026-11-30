@@ -94,9 +94,29 @@ java_path() {
   if command -v cygpath >/dev/null 2>&1; then cygpath -am "$1"; else printf '%s\n' "$1"; fi
 }
 
+reset_ios_app_cache() {
+  # The simulator is created solely for these tests, but its app data container
+  # survives process restarts. Keep screenshots in Documents and make each
+  # scenario start without files from previous scenarios in the app cache.
+  local container_id="${data##*/}"
+  if [[ "${data%/*}" != */Containers/Data/Application ||
+        ! "$container_id" =~ ^[[:xdigit:]-]{36}$ ||
+        ! -d "$data" || -L "$data" || -L "$data/Library" ]]; then
+    echo "::error::Refusing to reset cache outside the simulator app container" >&2
+    return 1
+  fi
+  if [[ -e "$data/Library/Caches" || -L "$data/Library/Caches" ]]; then
+    rm -rf -- "$data/Library/Caches"
+  fi
+}
+
 run_ios_capture() {
   local capture_dir="$data/Documents/$1/$2/$3" log="$4" dest="$5"
   local attempt
+  # Stop before touching the ephemeral app cache; simctl may return nonzero
+  # when the previous capture process is already gone.
+  xcrun simctl terminate "$udid" "$bundle" >/dev/null 2>&1 || true
+  reset_ios_app_cache || return 2
   if SIMCTL_CHILD_JME_SCREENSHOT_OUTPUT="$capture_dir" SIMCTL_CHILD_JME_SCREENSHOT_TEST="$2" \
     SIMCTL_CHILD_JME_SCREENSHOT_SCENARIO="$3" xcrun simctl launch --terminate-running-process \
     --stdout="$log.stdout.log" --stderr="$log.stderr.log" "$udid" "$bundle"; then
